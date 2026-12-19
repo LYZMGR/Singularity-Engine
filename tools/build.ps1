@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release', 'Both')]
-    [string]$Config = 'Release'
+    [string]$Config = 'Release',
+    [ValidateSet('None', 'Hardware', 'Warp', 'Both')]
+    [string]$Graphics = 'None'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,9 +22,14 @@ $ctest = Join-Path (Split-Path $cmake) 'ctest.exe'
 & $cmake -S $root -B $build -A x64 -DBUILD_TESTING=ON
 if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
 $configs = if ($Config -eq 'Both') { 'Debug', 'Release' } else { $Config }
+$labels = switch ($Graphics) {
+    'None' { '^core$' }
+    'Both' { '^(core|graphics)$' }
+    default { '^(core|' + $Graphics.ToLowerInvariant() + ')$' }
+}
 foreach ($name in $configs) {
     & $cmake --build $build --config $name --parallel
     if ($LASTEXITCODE) { throw "$name build failed ($LASTEXITCODE)" }
-    & $ctest --test-dir $build -C $name -L '^core$' --output-on-failure --no-tests=error
+    & $ctest --test-dir $build -C $name -L $labels --output-on-failure --no-tests=error
     if ($LASTEXITCODE) { throw "$name tests failed ($LASTEXITCODE)" }
 }

@@ -40,5 +40,16 @@ if(BUILD_TESTING)
     add_executable(core_tests tests/core.cpp)
     target_link_libraries(core_tests PRIVATE sandbox_options)
     add_test(NAME core COMMAND core_tests)
-    set_tests_properties(core PROPERTIES LABELS core TIMEOUT 10)
+    set(evidence "${CMAKE_CURRENT_BINARY_DIR}/evidence/$<CONFIG>")
+    add_test(NAME cli COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:sandbox>"
+        "-DOUTPUT=${evidence}/cli" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
+    set_tests_properties(core cli PROPERTIES LABELS core TIMEOUT 15)
+
+    foreach(driver IN ITEMS hardware warp)
+        add_test(NAME graphics_${driver} COMMAND powershell.exe -NoProfile -NonInteractive
+            -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/graphics.ps1" -Exe "$<TARGET_FILE:sandbox>"
+            -Driver "${driver}" -OutputDir "${evidence}/${driver}" -Config "$<CONFIG>")
+        set_tests_properties(graphics_${driver} PROPERTIES
+            LABELS "graphics;${driver}" RUN_SERIAL TRUE TIMEOUT 90)
+    endforeach()
 endif()
