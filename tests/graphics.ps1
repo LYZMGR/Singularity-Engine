@@ -24,7 +24,7 @@ function Test-Frames {
         Assert-Condition ($log.Contains($expected)) "Missing '$expected' in frames.log"
     }
     if ($log.Contains('debug_layer=on')) {
-        Assert-Condition ($log.Contains('D3D11 validation clean')) 'Missing debug layer results'
+        Assert-Condition ($log.Contains('D3D11 validation clean live_resources=0')) 'Missing debug layer results'
     }
 
     $first = [Drawing.Bitmap]::new((Resolve-Path first.png).Path)
@@ -100,6 +100,14 @@ function Test-Frames {
         $replayed.Dispose()
     }
 
+    & $Exe --driver $Driver --frames 1 --log minimum.log --size 64 64 --capture 1 minimum.png
+    Assert-Condition ($LASTEXITCODE -eq 0) 'Minimum window size failed'
+    $minimum = [Drawing.Bitmap]::new((Resolve-Path minimum.png).Path)
+    try {
+        Assert-Condition ($minimum.Width -eq 64 -and $minimum.Height -eq 64) 'Minimum size was clamped'
+    } finally {
+        $minimum.Dispose()
+    }
     & $Exe --driver $Driver --frames 1 --log failure.log --capture 1 failure.log/invalid.png
     Assert-Condition ($LASTEXITCODE -eq 1) 'Expected screenshot I/O failure'
     Assert-Condition ((Get-Content failure.log -Raw) -match 'error=Create PNG directory') 'Missing PNG error details'

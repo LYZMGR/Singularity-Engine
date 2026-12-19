@@ -52,6 +52,15 @@ LRESULT CALLBACK Window::procedure(HWND hwnd, UINT message, WPARAM wparam, LPARA
         window->closing_ = true;
         return 0;
     }
+    if (message == WM_GETMINMAXINFO) {
+        // The system title-bar minimum would otherwise widen small test captures.
+        auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
+        RECT minimum{0, 0, 64, 64};
+        if (AdjustWindowRectExForDpi(&minimum, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(hwnd))) {
+            limits->ptMinTrackSize = {minimum.right - minimum.left, minimum.bottom - minimum.top};
+            return 0;
+        }
+    }
     if (message == WM_DPICHANGED) {
         const auto* rect = reinterpret_cast<const RECT*>(lparam);
         SetWindowPos(hwnd, nullptr, rect->left, rect->top, rect->right - rect->left,

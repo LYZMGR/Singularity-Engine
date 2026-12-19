@@ -22,10 +22,13 @@ public:
     ID3D11DeviceContext* context() const { return context_.Get(); }
     void begin(Extent size);
     void present(const std::filesystem::path* capture = nullptr);
-    void validate();
+    // Call after scene objects are gone to check the debug layer for leaked resources.
+    void shutdown();
 
 private:
     void createDevice(Driver driver);
+    void releaseTargets();
+    void releaseResources();
     void resize(Extent size);
 
     Log& log_;

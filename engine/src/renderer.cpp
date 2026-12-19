@@ -107,16 +107,30 @@ Renderer::Renderer(HWND window, Driver driver, Log& log) : log_(log) {
 }
 
 Renderer::~Renderer() {
-    context_->ClearState();
-    context_->Flush();
+    releaseResources();
 }
 
-void Renderer::resize(Extent size) {
+void Renderer::releaseResources() {
+    if (!context_) {
+        return;
+    }
+    context_->ClearState();
+    releaseTargets();
+    swap_.Reset();
+    context_->Flush();
+    context_.Reset();
+}
+
+void Renderer::releaseTargets() {
     context_->OMSetRenderTargets(0, nullptr, nullptr);
     depth_.Reset();
     color_.Reset();
     multisampled_.Reset();
     backBuffer_.Reset();
+}
+
+void Renderer::resize(Extent size) {
+    releaseTargets();
     checkHr(swap_->ResizeBuffers(0, size.width, size.height, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers");
     checkHr(swap_->GetBuffer(0, IID_PPV_ARGS(&backBuffer_)), "Get back buffer");
 
@@ -175,10 +189,19 @@ void Renderer::present(const std::filesystem::path* capture) {
     }
 }
 
-void Renderer::validate() {
+void Renderer::shutdown() {
+    releaseResources();
     ComPtr<ID3D11InfoQueue> queue;
     if (FAILED(device_.As(&queue))) {
         return;
+    }
+    ComPtr<ID3D11Debug> debug;
+    checkHr(device_.As(&debug), "Get D3D11 debug layer");
+    const auto firstLive = queue->GetNumStoredMessagesAllowedByRetrievalFilter();
+    checkHr(debug->ReportLiveDeviceObjects(D3D11_RLDO_DETAIL | D3D11_RLDO_IGNORE_INTERNAL),
+            "Report live D3D11 objects");
+    if (queue->GetNumMessagesDiscardedByMessageCountLimit() != 0) {
+        throw std::runtime_error("D3D11 diagnostic queue overflowed, validation incomplete");
     }
     unsigned errors = 0;
     const auto count = queue->GetNumStoredMessagesAllowedByRetrievalFilter();
@@ -188,15 +211,20 @@ void Renderer::validate() {
         std::vector<std::byte> storage(bytes);
         auto* msg = reinterpret_cast<D3D11_MESSAGE*>(storage.data());
         checkHr(queue->GetMessage(index, msg, &bytes), "Read D3D11 debug message");
-        if (msg->Severity <= D3D11_MESSAGE_SEVERITY_WARNING) {
+        // The reporting device itself is still referenced by this method.
+        if (index >= firstLive && (msg->ID == D3D11_MESSAGE_ID_LIVE_DEVICE ||
+                                   msg->ID == D3D11_MESSAGE_ID_LIVE_DEVICE_WIN7)) {
+            continue;
+        }
+        if (index >= firstLive || msg->Severity <= D3D11_MESSAGE_SEVERITY_WARNING) {
             log_.write(std::format("D3D11 message={} {}", static_cast<int>(msg->ID), msg->pDescription));
             ++errors;
         }
     }
     if (errors) {
-        throw std::runtime_error("D3D11 debug layer reported errors or warnings");
+        throw std::runtime_error("D3D11 debug layer reported errors, warnings or live resources");
     }
-    log_.write("D3D11 validation clean");
+    log_.write("D3D11 validation clean live_resources=0");
 }
 
 } // namespace singularity

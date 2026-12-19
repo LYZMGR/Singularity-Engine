@@ -17,13 +17,7 @@ public:
     ~ComApartment() { CoUninitialize(); }
 };
 
-void run(const sandbox::Options& options, Log& log) {
-    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
-        log.write(std::format("SetProcessDpiAwarenessContext Win32 error={}", GetLastError()));
-    }
-    ComApartment com;
-    Window window(L"SINGULARITY ENGINE  |  D3D11 Sandbox", {options.width, options.height});
-    Renderer renderer(window.handle(), options.warp ? Driver::warp : Driver::hardware, log);
+void renderLoop(const sandbox::Options& options, Log& log, Window& window, Renderer& renderer) {
     sandbox::Cube cube(renderer.device());
     log.write("HLSL compiled model=5_0");
     FrameClock clock(options.fixedStep);
@@ -66,12 +60,22 @@ void run(const sandbox::Options& options, Log& log) {
             break;
         }
     }
-    renderer.validate();
     const bool reached = options.frames && clock.frame() == *options.frames;
     log.write(std::format("stop reason={} frames={}", reached ? "limit" : "close", clock.frame()));
     if ((options.frames && !reached) || capture != options.captures.end()) {
         throw std::runtime_error("Window closed before completing the requested frames");
     }
+}
+
+void run(const sandbox::Options& options, Log& log) {
+    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
+        log.write(std::format("SetProcessDpiAwarenessContext Win32 error={}", GetLastError()));
+    }
+    ComApartment com;
+    Window window(L"SINGULARITY ENGINE  |  D3D11 Sandbox", {options.width, options.height});
+    Renderer renderer(window.handle(), options.warp ? Driver::warp : Driver::hardware, log);
+    renderLoop(options, log, window, renderer);
+    renderer.shutdown();
 }
 
 } // namespace
