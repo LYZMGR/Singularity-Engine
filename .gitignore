@@ -1,0 +1,18 @@
+/out/
+/build*/
+/.vs/
+/CMakeUserPresets.json
+*.user
+*.log
+*.png
+*.dmp
+
+# Local settings and credentials
+.codex/
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+.ssh/

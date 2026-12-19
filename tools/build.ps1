@@ -1,0 +1,37 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('Debug', 'Release', 'Both')]
+    [string]$Config = 'Release',
+    [ValidateSet('None', 'Hardware', 'Warp', 'Both')]
+    [string]$Graphics = 'None'
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$build = Join-Path $root 'out/build'
+$vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+if (Test-Path -LiteralPath $vswhere) {
+    $cmake = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe' |
+        Select-Object -First 1
+}
+if (!$cmake) {
+    $cmake = (Get-Command cmake.exe -ErrorAction Stop).Source
+}
+$ctest = Join-Path (Split-Path $cmake) 'ctest.exe'
+
+& $cmake -S $root -B $build -A x64 -DBUILD_TESTING=ON
+if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
+$configs = if ($Config -eq 'Both') { 'Debug', 'Release' } else { $Config }
+$labels = switch ($Graphics) {
+    'None' { '^core$' }
+    'Both' { '^(core|graphics)$' }
+    default { '^(core|' + $Graphics.ToLowerInvariant() + ')$' }
+}
+foreach ($name in $configs) {
+    & $cmake --build $build --config $name --parallel
+    if ($LASTEXITCODE) { throw "$name build failed ($LASTEXITCODE)" }
+    $evidence = Join-Path $build "evidence/$name"
+    New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+    & $ctest --test-dir $build -C $name -L $labels --output-on-failure --no-tests=error --output-junit "$evidence/results-$Graphics.xml"
+    if ($LASTEXITCODE) { throw "$name tests failed ($LASTEXITCODE)" }
+}
