@@ -1,0 +1,28 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('Debug', 'Release', 'Both')]
+    [string]$Config = 'Release'
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$build = Join-Path $root 'out/build'
+$vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+if (Test-Path -LiteralPath $vswhere) {
+    $cmake = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe' |
+        Select-Object -First 1
+}
+if (!$cmake) {
+    $cmake = (Get-Command cmake.exe -ErrorAction Stop).Source
+}
+$ctest = Join-Path (Split-Path $cmake) 'ctest.exe'
+
+& $cmake -S $root -B $build -A x64 -DBUILD_TESTING=ON
+if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
+$configs = if ($Config -eq 'Both') { 'Debug', 'Release' } else { $Config }
+foreach ($name in $configs) {
+    & $cmake --build $build --config $name --parallel
+    if ($LASTEXITCODE) { throw "$name build failed ($LASTEXITCODE)" }
+    & $ctest --test-dir $build -C $name -L '^core$' --output-on-failure --no-tests=error
+    if ($LASTEXITCODE) { throw "$name tests failed ($LASTEXITCODE)" }
+}
