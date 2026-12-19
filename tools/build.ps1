@@ -30,6 +30,8 @@ $labels = switch ($Graphics) {
 foreach ($name in $configs) {
     & $cmake --build $build --config $name --parallel
     if ($LASTEXITCODE) { throw "$name build failed ($LASTEXITCODE)" }
-    & $ctest --test-dir $build -C $name -L $labels --output-on-failure --no-tests=error
+    $evidence = Join-Path $build "evidence/$name"
+    New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+    & $ctest --test-dir $build -C $name -L $labels --output-on-failure --no-tests=error --output-junit "$evidence/results-$Graphics.xml"
     if ($LASTEXITCODE) { throw "$name tests failed ($LASTEXITCODE)" }
 }
