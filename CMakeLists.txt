@@ -19,27 +19,31 @@ target_compile_options(cgltf PRIVATE /wd4244 /wd4267)
 add_library(singularity STATIC
     engine/src/capture.cpp
     engine/src/diagnostics.cpp
+    engine/src/gpu.cpp
     engine/src/model.cpp
     engine/src/renderer.cpp
     engine/src/window.cpp
 )
 target_include_directories(singularity PUBLIC engine/include)
-target_link_libraries(singularity PRIVATE cgltf d3d11 dxgi windowscodecs ole32 user32)
+target_link_libraries(singularity PRIVATE cgltf d3d11 d3dcompiler dxgi windowscodecs ole32 user32)
 
 add_library(sandbox_options STATIC apps/sandbox/options.cpp)
 target_include_directories(sandbox_options PUBLIC apps/sandbox)
 target_link_libraries(sandbox_options PUBLIC singularity)
 
-# Keep the sandbox executable self-contained, with editable HLSL tracked by CMake.
-set(shader apps/sandbox/cube.hlsl)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader}")
-file(READ "${shader}" hlsl)
-file(CONFIGURE OUTPUT generated/cube_shader.hpp
-    CONTENT "inline constexpr char cubeShader[] = R\"hlsl(@hlsl@)hlsl\";\n" @ONLY)
+function(embed_shader target shader)
+    get_filename_component(name "${shader}" NAME_WE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader}")
+    file(READ "${shader}" hlsl)
+    file(CONFIGURE OUTPUT "generated/${name}_shader.hpp"
+        CONTENT "inline constexpr char ${name}Shader[] = R\"hlsl(@hlsl@)hlsl\";\n" @ONLY)
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+endfunction()
+
 add_executable(sandbox apps/sandbox/main.cpp apps/sandbox/cube.cpp)
-target_include_directories(sandbox PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+embed_shader(sandbox apps/sandbox/cube.hlsl)
 target_compile_definitions(sandbox PRIVATE SINGULARITY_CONFIG="$<CONFIG>")
-target_link_libraries(sandbox PRIVATE sandbox_options d3dcompiler)
+target_link_libraries(sandbox PRIVATE sandbox_options)
 
 add_executable(make_orbit tools/make_orbit.cpp)
 set(orbit "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/assets/orbit.glb")
