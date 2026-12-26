@@ -15,7 +15,7 @@ function Assert-Condition($Condition, [string]$Message) {
 
 function Test-Frames {
     $started = [DateTime]::UtcNow
-    & $Exe --driver $Driver --frames 81 --fixed-dt 0.05 --size 960 600 --log frames.log --capture 1 first.png --capture 81 last.png
+    & $Exe --cube --driver $Driver --frames 81 --fixed-dt 0.05 --size 960 600 --log frames.log --capture 1 first.png --capture 81 last.png
     Assert-Condition ($LASTEXITCODE -eq 0) 'Fixed run failed'
     $log = Get-Content -Raw -Encoding UTF8 -LiteralPath frames.log
     foreach ($expected in @("build=$Config x64", "driver=$Driver ", 'adapter=', 'depth=D24S8',
@@ -68,7 +68,7 @@ function Test-Frames {
 
     # Use a different step and a Unicode output directory. Both runs should reach t=4.
     $repeat = ([char]0x5947).ToString() + [char]0x70B9 + ' replay/frame.png'
-    & $Exe --driver $Driver --frames 5 --fixed-dt 1 --log repeat.log --capture 5 $repeat
+    & $Exe --cube --driver $Driver --frames 5 --fixed-dt 1 --log repeat.log --capture 5 $repeat
     Assert-Condition ($LASTEXITCODE -eq 0) 'Repeated capture failed'
     foreach ($name in @('first.png', 'last.png', $repeat)) {
         Assert-Condition ((Get-Item -LiteralPath $name).LastWriteTimeUtc -ge $started) "Stale file $name"

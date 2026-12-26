@@ -93,6 +93,7 @@ void verify(const fs::path& folder) {
     reject(file, "length");
     save(file, "{bad json}");
     reject(file, "parse");
+    require(fs::remove(file), "invalid GLB still in use");
 }
 
 } // namespace
@@ -104,6 +105,9 @@ int wmain(int argc, wchar_t** argv) {
         const auto orbit = loadGlb(argv[2]);
         require(orbit.parts.size() == 9 && orbit.radius > 2 && orbit.radius < 2.2f, "wrong sample bounds");
         require(orbit.parts[7].material.emission.z > 5, "lost emissive strength");
+        require(orbit.images.size() == 1 && orbit.images[0].size() > 8 &&
+                orbit.parts[6].material.maps[singularity::Material::albedo] == 0 &&
+                orbit.parts[6].material.maps[singularity::Material::emissive] == 0, "missing lens texture");
         std::cout << "Static GLB, material, lifetime and invalid input checks passed\n";
         return 0;
     } catch (const std::exception& e) {

@@ -2,6 +2,7 @@
 #include "glb_writer.hpp"
 
 #include <DirectXMath.h>
+#include <objbase.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -9,6 +10,10 @@
 #include <iostream>
 #include <sstream>
 #include <vector>
+
+namespace fixture {
+std::vector<std::uint8_t> lensPattern();
+}
 
 namespace {
 using namespace DirectX;
@@ -28,7 +33,7 @@ constexpr Paint paints[finishCount]{
     {"Porcelain", {0.74f,0.80f,0.83f}, 0.04f, 0.26f},
     {"Vermilion", {0.95f,0.105f,0.012f}, 0.26f, 0.32f},
     {"Carbon", {0.014f,0.021f,0.032f}, 0.42f, 0.48f},
-    {"Obsidian", {0.012f,0.063f,0.125f}, 0.78f, 0.115f, {0.001f,0.016f,0.028f}},
+    {"Optic", {0.68f,0.85f,1}, 0.28f, 0.14f, {0.12f,0.78f,1}, 1.65f},
     {"Ion", {0.02f,0.43f,0.66f}, 0.1f, 0.18f, {0.012f,0.62f,1}, 5.5f},
     {"Marker", {0.8f,0.11f,0.02f}, 0, 0.25f, {1,0.14f,0.01f}, 4}
 };
@@ -39,6 +44,7 @@ struct Mesh {
     std::vector<std::uint32_t> indices;
 };
 std::array<Mesh, finishCount> meshes;
+std::vector<XMFLOAT2> lensUVs;
 
 XMMATRIX basis(XMVECTOR axis) {
     const auto z = XMVector3Normalize(axis);
@@ -57,6 +63,7 @@ void revolve(Finish finish, FXMMATRIX pose, const std::vector<Profile>& profile,
         XMStoreFloat3(&v.p, XMVector3TransformCoord(XMVectorSet(x,y,z,1), pose));
         XMStoreFloat3(&v.n, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(nx,ny,nz,0), pose)));
         mesh.vertices.push_back(v);
+        if (finish == lens) lensUVs.emplace_back(0.5f+x/0.674f, 0.5f-y/0.674f);
     };
     const auto first = static_cast<unsigned>(mesh.vertices.size());
     const auto stride = static_cast<unsigned>(profile.size());
@@ -233,16 +240,29 @@ void write(const std::filesystem::path& path) {
                   << R"(]},{"bufferView":)" << 2*i << R"(,"componentType":5126,"type":"VEC3","byteOffset":12,"count":)"
                   << m.vertices.size() << R"(},{"bufferView":)" << 2*i+1
                   << R"(,"componentType":5125,"type":"SCALAR","count":)" << m.indices.size() << '}';
-        primitives << R"({"attributes":{"POSITION":)" << 3*i << R"(,"NORMAL":)" << 3*i+1
-                   << R"(},"indices":)" << 3*i+2 << R"(,"material":)" << i << '}';
-        materials << R"({"name":")" << paint.name << R"(","pbrMetallicRoughness":{"baseColorFactor":[)"
+        primitives << R"({"attributes":{"POSITION":)" << 3*i << R"(,"NORMAL":)" << 3*i+1;
+        if (i == lens) primitives << R"(,"TEXCOORD_0":)" << 3*finishCount;
+        primitives << R"(},"indices":)" << 3*i+2 << R"(,"material":)" << i << '}';
+        materials << R"({"name":")" << paint.name << '"';
+        if (i == lens) materials << R"(,"emissiveTexture":{"index":0})";
+        materials << R"(,"pbrMetallicRoughness":{)";
+        if (i == lens) materials << R"("baseColorTexture":{"index":0},)";
+        materials << R"("baseColorFactor":[)"
                   << triple(paint.color) << R"(,1],"metallicFactor":)" << paint.metal
                   << R"(,"roughnessFactor":)" << paint.rough << R"(},"emissiveFactor":[)" << triple(paint.glow)
                   << R"(],"extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":)" << paint.power << "}}}";
     }
+    const auto uvOffset = emit(lensUVs);
+    const auto pngOffset = emit(fixture::lensPattern());
+    views << R"(,{"buffer":0,"byteOffset":)" << uvOffset << R"(,"byteLength":)" << pngOffset-uvOffset
+          << R"(,"target":34962},{"buffer":0,"byteOffset":)" << pngOffset
+          << R"(,"byteLength":)" << binary.size()-pngOffset << '}';
+    accessors << R"(,{"bufferView":)" << 2*finishCount
+              << R"(,"componentType":5126,"type":"VEC2","count":)" << lensUVs.size() << '}';
     std::ostringstream json;
     json << R"({"asset":{"version":"2.0","generator":"Singularity Orbit"},)"
          << R"("extensionsUsed":["KHR_materials_emissive_strength"],)"
+         << R"("textures":[{"source":0}],"images":[{"mimeType":"image/png","bufferView":)" << 2*finishCount+1 << "}],"
          << R"("scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[)"
          << primitives.str() << R"(]}],"materials":[)" << materials.str()
          << R"(],"buffers":[{"byteLength":)" << binary.size() << R"(}],"bufferViews":[)"
@@ -254,11 +274,14 @@ void write(const std::filesystem::path& path) {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc != 2) return 2;
+    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
     try {
         build();
         write(argv[1]);
+        CoUninitialize();
         return 0;
     } catch (const std::exception& error) {
+        CoUninitialize();
         std::cerr << error.what() << '\n';
         return 1;
     }

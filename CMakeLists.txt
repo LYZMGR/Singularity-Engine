@@ -21,7 +21,10 @@ add_library(singularity STATIC
     engine/src/diagnostics.cpp
     engine/src/gpu.cpp
     engine/src/model.cpp
+    engine/src/pbr.cpp
+    engine/src/post.cpp
     engine/src/renderer.cpp
+    engine/src/textures.cpp
     engine/src/window.cpp
 )
 target_include_directories(singularity PUBLIC engine/include)
@@ -40,12 +43,16 @@ function(embed_shader target shader)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 endfunction()
 
+embed_shader(singularity engine/shaders/post.hlsl)
+embed_shader(singularity engine/shaders/pbr.hlsl)
+
 add_executable(sandbox apps/sandbox/main.cpp apps/sandbox/cube.cpp)
 embed_shader(sandbox apps/sandbox/cube.hlsl)
 target_compile_definitions(sandbox PRIVATE SINGULARITY_CONFIG="$<CONFIG>")
 target_link_libraries(sandbox PRIVATE sandbox_options)
 
-add_executable(make_orbit tools/make_orbit.cpp)
+add_executable(make_orbit tools/make_orbit.cpp tools/lens.cpp)
+target_link_libraries(make_orbit PRIVATE singularity)
 set(orbit "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/assets/orbit.glb")
 add_custom_command(OUTPUT "${orbit}" COMMAND make_orbit "${orbit}" DEPENDS make_orbit VERBATIM)
 add_custom_target(sandbox_assets DEPENDS "${orbit}")

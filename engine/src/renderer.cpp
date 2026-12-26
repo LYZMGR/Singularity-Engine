@@ -1,5 +1,6 @@
 #include <singularity/renderer.hpp>
 #include "capture.hpp"
+#include "post.hpp"
 
 #include <d3d11sdklayers.h>
 #include <dxgi1_6.h>
@@ -75,7 +76,7 @@ void Renderer::createDevice(Driver driver) {
                            (flags & D3D11_CREATE_DEVICE_DEBUG) ? "on" : "off"));
 }
 
-Renderer::Renderer(HWND window, Driver driver, Log& log) : log_(log) {
+Renderer::Renderer(HWND window, Driver driver, Log& log, bool hdr) : log_(log) {
     createDevice(driver);
     ComPtr<IDXGIDevice> dxgi;
     checkHr(device_.As(&dxgi), "Query IDXGIDevice");
@@ -98,12 +99,17 @@ Renderer::Renderer(HWND window, Driver driver, Log& log) : log_(log) {
             "CreateSwapChainForHwnd");
     checkHr(factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER), "Disable fullscreen shortcut");
 
+    if (hdr) {
+        post_ = std::make_unique<PostProcess>(device_.Get());
+        renderFormat_ = PostProcess::format;
+    }
     UINT colorLevels{}, depthLevels{};
-    if (SUCCEEDED(device_->CheckMultisampleQualityLevels(colorFormat, 4, &colorLevels)) && colorLevels &&
+    if (SUCCEEDED(device_->CheckMultisampleQualityLevels(renderFormat_, 4, &colorLevels)) && colorLevels &&
         SUCCEEDED(device_->CheckMultisampleQualityLevels(depthFormat, 4, &depthLevels)) && depthLevels) {
         samples_ = 4;
     }
     log_.write(std::format("swap=flip_discard buffers=2 color=BGRA8 depth=D24S8 samples={} vsync=1", samples_));
+    if (hdr) log_.write("scene=RGBA16F output=sRGB");
 }
 
 Renderer::~Renderer() {
@@ -116,6 +122,7 @@ void Renderer::releaseResources() {
     }
     context_->ClearState();
     releaseTargets();
+    post_.reset();
     swap_.Reset();
     context_->Flush();
     context_.Reset();
@@ -125,6 +132,7 @@ void Renderer::releaseTargets() {
     context_->OMSetRenderTargets(0, nullptr, nullptr);
     depth_.Reset();
     color_.Reset();
+    display_.Reset();
     multisampled_.Reset();
     backBuffer_.Reset();
 }
@@ -133,6 +141,12 @@ void Renderer::resize(Extent size) {
     releaseTargets();
     checkHr(swap_->ResizeBuffers(0, size.width, size.height, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers");
     checkHr(swap_->GetBuffer(0, IID_PPV_ARGS(&backBuffer_)), "Get back buffer");
+    auto* target = backBuffer_.Get();
+    if (post_) {
+        post_->resize(device_.Get(), size);
+        target = post_->scene();
+        checkHr(device_->CreateRenderTargetView(backBuffer_.Get(), nullptr, &display_), "Create display view");
+    }
 
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = size.width;
@@ -141,11 +155,11 @@ void Renderer::resize(Extent size) {
     desc.SampleDesc.Count = samples_;
     desc.Usage = D3D11_USAGE_DEFAULT;
     if (samples_ > 1) {
-        desc.Format = colorFormat;
+        desc.Format = renderFormat_;
         desc.BindFlags = D3D11_BIND_RENDER_TARGET;
         checkHr(device_->CreateTexture2D(&desc, nullptr, &multisampled_), "Create MSAA color texture");
     }
-    checkHr(device_->CreateRenderTargetView(multisampled_ ? multisampled_.Get() : backBuffer_.Get(),
+    checkHr(device_->CreateRenderTargetView(multisampled_ ? multisampled_.Get() : target,
                                              nullptr, &color_), "Create color view");
     desc.Format = depthFormat;
     desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
@@ -171,11 +185,13 @@ void Renderer::begin(Extent size) {
     context_->ClearDepthStencilView(depth_.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
 }
 
-void Renderer::present(const std::filesystem::path* capture) {
+void Renderer::present(const std::filesystem::path* capture, PostSettings settings) {
     context_->OMSetRenderTargets(0, nullptr, nullptr);
     if (multisampled_) {
-        context_->ResolveSubresource(backBuffer_.Get(), 0, multisampled_.Get(), 0, colorFormat);
+        context_->ResolveSubresource(post_ ? post_->scene() : backBuffer_.Get(), 0,
+                                     multisampled_.Get(), 0, renderFormat_);
     }
+    if (post_) post_->draw(context_.Get(), display_.Get(), settings);
     if (capture) {
         savePng(device_.Get(), context_.Get(), backBuffer_.Get(), *capture);
     }
