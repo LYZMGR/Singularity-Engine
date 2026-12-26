@@ -117,9 +117,10 @@ function Test-Orbit {
     Remove-Item -LiteralPath $path
 }
 
-function New-MirrorFixture {
-    # Two front-facing quads with reflected U coordinates. The same image is
-    # sampled as linear normal data and as sRGB emission in a single draw.
+function New-MirrorFixture([string]$Name, [string]$Material, [switch]$Jpeg) {
+    # Two front-facing quads with reflected U coordinates and a known constant swatch.
+    $format = if ($Jpeg) { [Drawing.Imaging.ImageFormat]::Jpeg } else { [Drawing.Imaging.ImageFormat]::Png }
+    $mime = if ($Jpeg) { 'image/jpeg' } else { 'image/png' }
     $swatch = [Drawing.Bitmap]::new(2, 2)
     $stream = [IO.MemoryStream]::new()
     try {
@@ -128,27 +129,26 @@ function New-MirrorFixture {
                 $swatch.SetPixel($x, $y, [Drawing.Color]::FromArgb(44, 128, 220))
             }
         }
-        $swatch.Save($stream, [Drawing.Imaging.ImageFormat]::Png)
-        $png = $stream.ToArray()
+        $swatch.Save($stream, $format)
+        $encoded = $stream.ToArray()
     } finally {
         $swatch.Dispose()
         $stream.Dispose()
     }
-    $dataSize = 240 + $png.Length
+    $dataSize = 240 + $encoded.Length
     $doc = @"
 {"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
 "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],
-"materials":[{"normalTexture":{"index":0},"emissiveTexture":{"index":0},"emissiveFactor":[1,1,1],
-"pbrMetallicRoughness":{"metallicFactor":0,"baseColorFactor":[0.55,0.55,0.55,1]}}],
-"textures":[{"source":0}],"images":[{"mimeType":"image/png","bufferView":1}],
+"materials":[$Material],
+"textures":[{"source":0}],"images":[{"mimeType":"$mime","bufferView":1}],
 "buffers":[{"byteLength":$dataSize}],
-"bufferViews":[{"buffer":0,"byteLength":240,"byteStride":20},{"buffer":0,"byteOffset":240,"byteLength":$($png.Length)}],
+"bufferViews":[{"buffer":0,"byteLength":240,"byteStride":20},{"buffer":0,"byteOffset":240,"byteLength":$($encoded.Length)}],
 "accessors":[{"bufferView":0,"componentType":5126,"count":12,"type":"VEC3","min":[-1,-0.6,0],"max":[1,0.6,0]},
 {"bufferView":0,"componentType":5126,"count":12,"type":"VEC2","byteOffset":12}]}
 "@
     while ($doc.Length % 4) { $doc += ' ' }
     $padding = (4 - $dataSize % 4) % 4
-    $writer = [IO.BinaryWriter]::new([IO.File]::Create((Join-Path $OutputDir 'mirror.glb')))
+    $writer = [IO.BinaryWriter]::new([IO.File]::Create((Join-Path $OutputDir "$Name.glb")))
     try {
         foreach ($value in 0x46546C67, 2, (28 + $doc.Length + $dataSize + $padding), $doc.Length, 0x4E4F534A) {
             $writer.Write([int]$value)
@@ -167,7 +167,7 @@ function New-MirrorFixture {
                 $writer.Write([single](1 - $y))
             }
         }
-        $writer.Write($png)
+        $writer.Write($encoded)
         $writer.Write([byte[]]::new($padding))
     } finally {
         $writer.Dispose()
@@ -175,12 +175,19 @@ function New-MirrorFixture {
 }
 
 function Test-Texture {
-    New-MirrorFixture
-    $options = @('--model', 'mirror.glb', '--bloom', '0', '--exposure', '0', '--tonemap', 'off')
+    # The same image supplies linear normals and sRGB emission in a single draw.
+    $surface = '{"normalTexture":{"index":0},"emissiveTexture":{"index":0},"emissiveFactor":[1,1,1],
+                 "pbrMetallicRoughness":{"metallicFactor":0,"baseColorFactor":[0.55,0.55,0.55,1]}}'
+    New-MirrorFixture 'mirror' $surface
+    New-MirrorFixture 'jpeg' $surface -Jpeg
+    $raw = @('--bloom', '0', '--exposure', '0', '--tonemap', 'off')
+    $options = $raw + @('--model', 'mirror.glb')
     Save-Frame 'mirror' $options
     Save-Frame 'emission' ($options + @('--light', '0'))
+    Save-Frame 'jpeg' ($raw + @('--model', 'jpeg.glb', '--light', '0'))
     $mirror = Get-Frame 'mirror'
     $emission = Get-Frame 'emission'
+    $jpeg = Get-Frame 'jpeg'
     try {
         $left = $mirror.GetPixel(250, 200)
         $right = $mirror.GetPixel(390, 200)
@@ -191,12 +198,47 @@ function Test-Texture {
         Assert-Condition ($left.R -gt $right.R + 30) 'Mirrored UV normal points away from key light'
         Assert-Condition ([Math]::Abs($sample.R - 44) -le 2 -and [Math]::Abs($sample.G - 128) -le 2 -and
             [Math]::Abs($sample.B - 220) -le 2) 'Incorrect sRGB round trip'
+        $lossy = $jpeg.GetPixel(250, 200)
+        foreach ($channel in 'R', 'G', 'B') {
+            Assert-Condition ([Math]::Abs($lossy.$channel - $sample.$channel) -le 5) 'Incorrect JPEG sample'
+        }
     } finally {
         $mirror.Dispose()
         $emission.Dispose()
+        $jpeg.Dispose()
+    }
+}
+
+function Test-PackedTexture {
+    $material = '{"occlusionTexture":{"index":0,"strength":1},
+                  "pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0}}}'
+    New-MirrorFixture 'packed' $material
+    New-MirrorFixture 'no-ao' ($material.Replace('"strength":1', '"strength":0'))
+    $options = @('--model', 'packed.glb', '--bloom', '0')
+    Save-Frame 'packed' $options
+    # G=128/255 for roughness, B=220/255 for metallic, both in linear space.
+    Save-Frame 'constants' ($options + @('--roughness', '0.5019608', '--metallic', '0.8627451'))
+    Save-Frame 'no-ao' @('--model', 'no-ao.glb', '--bloom', '0')
+    $packed = Get-Frame 'packed'
+    $constants = Get-Frame 'constants'
+    $clear = Get-Frame 'no-ao'
+    try {
+        $a = $packed.GetPixel(250, 200)
+        $b = $constants.GetPixel(250, 200)
+        $c = $clear.GetPixel(250, 200)
+        Add-Content -LiteralPath pixels.log -Value "packed=$a constants=$b no_ao=$c" -Encoding UTF8
+        foreach ($channel in 'R', 'G', 'B') {
+            Assert-Condition ([Math]::Abs($a.$channel - $b.$channel) -le 2) 'Wrong roughness or metallic channel'
+        }
+        Assert-Condition ($c.B -gt $a.B + 25) 'Expected red-channel ambient occlusion'
+    } finally {
+        $packed.Dispose()
+        $constants.Dispose()
+        $clear.Dispose()
     }
 }
 
 Set-Content -LiteralPath pixels.log -Value "$Config $Driver" -Encoding UTF8
 Test-Texture
+Test-PackedTexture
 Test-Orbit
