@@ -76,7 +76,10 @@ if(BUILD_TESTING)
         add_test(NAME graphics_${driver} COMMAND powershell.exe -NoProfile -NonInteractive
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/graphics.ps1" -Exe "$<TARGET_FILE:sandbox>"
             -Driver "${driver}" -OutputDir "${evidence}/${driver}" -Config "$<CONFIG>")
-        set_tests_properties(graphics_${driver} PROPERTIES
+        add_test(NAME materials_${driver} COMMAND powershell.exe -NoProfile -NonInteractive
+            -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/materials.ps1" -Exe "$<TARGET_FILE:sandbox>"
+            -Driver "${driver}" -OutputDir "${evidence}/${driver}/materials" -Config "$<CONFIG>")
+        set_tests_properties(graphics_${driver} materials_${driver} PROPERTIES
             LABELS "graphics;${driver}" RUN_SERIAL TRUE TIMEOUT 90)
     endforeach()
 endif()
