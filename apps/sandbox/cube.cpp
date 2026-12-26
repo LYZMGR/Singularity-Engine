@@ -2,7 +2,7 @@
 #include "cube_shader.hpp"
 
 #include <DirectXMath.h>
-#include <d3dcompiler.h>
+#include <singularity/gpu.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +14,7 @@ namespace sandbox {
 namespace {
 
 using namespace DirectX;
-using Microsoft::WRL::ComPtr;
+using singularity::makeBuffer;
 using singularity::checkHr;
 
 struct Vertex {
@@ -73,49 +73,15 @@ void makeCube(std::vector<Vertex>& vertices, std::vector<std::uint16_t>& indices
     }
 }
 
-ComPtr<ID3DBlob> compile(const char* entry, const char* profile) {
-    UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS;
-#ifdef _DEBUG
-    flags |= D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
-#else
-    flags |= D3DCOMPILE_OPTIMIZATION_LEVEL3;
-#endif
-    ComPtr<ID3DBlob> code, errors;
-    const auto result = D3DCompile(cubeShader, sizeof(cubeShader) - 1, "cube.hlsl", nullptr, nullptr,
-                                   entry, profile, flags, 0, &code, &errors);
-    if (FAILED(result) && errors) {
-        throw std::runtime_error(static_cast<const char*>(errors->GetBufferPointer()));
-    }
-    checkHr(result, entry);
-    return code;
-}
-
-ComPtr<ID3D11Buffer> makeBuffer(ID3D11Device* device, UINT usage, size_t bytes, const void* data) {
-    D3D11_BUFFER_DESC desc{};
-    desc.ByteWidth = static_cast<UINT>(bytes);
-    desc.BindFlags = usage;
-    desc.Usage = data ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT;
-    const D3D11_SUBRESOURCE_DATA initial{data, 0, 0};
-    ComPtr<ID3D11Buffer> buffer;
-    checkHr(device->CreateBuffer(&desc, data ? &initial : nullptr, &buffer), "Create cube buffer");
-    return buffer;
-}
-
 } // namespace
 
 Cube::Cube(ID3D11Device* device) {
-    const auto vs = compile("CubeVS", "vs_5_0");
-    const auto ps = compile("CubePS", "ps_5_0");
-    const auto bgVS = compile("BackgroundVS", "vs_5_0");
-    const auto bgPS = compile("BackgroundPS", "ps_5_0");
-    checkHr(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &vertex_),
-            "Create CubeVS");
-    checkHr(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &pixel_),
-            "Create CubePS");
-    checkHr(device->CreateVertexShader(bgVS->GetBufferPointer(), bgVS->GetBufferSize(), nullptr, &backgroundVertex_),
-            "Create BackgroundVS");
-    checkHr(device->CreatePixelShader(bgPS->GetBufferPointer(), bgPS->GetBufferSize(), nullptr, &backgroundPixel_),
-            "Create BackgroundPS");
+    constexpr singularity::ShaderSource source{"cube.hlsl", cubeShader};
+    const auto vs = compileShader(source, "CubeVS", "vs_5_0");
+    vertex_ = singularity::makeVertexShader(device, vs.Get());
+    pixel_ = makePixelShader(device, source, "CubePS");
+    backgroundVertex_ = singularity::makeVertexShader(device, compileShader(source, "BackgroundVS", "vs_5_0").Get());
+    backgroundPixel_ = makePixelShader(device, source, "BackgroundPS");
     constexpr D3D11_INPUT_ELEMENT_DESC layout[]{
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, position), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, normal), D3D11_INPUT_PER_VERTEX_DATA, 0},

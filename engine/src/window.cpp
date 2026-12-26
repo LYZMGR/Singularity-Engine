@@ -75,10 +75,14 @@ LRESULT CALLBACK Window::procedure(HWND hwnd, UINT message, WPARAM wparam, LPARA
 }
 
 bool Window::poll() {
+    keys_.clear();
     MSG msg{};
     while (!closing_ && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) {
             return false;
+        }
+        if (msg.hwnd == handle_ && msg.message == WM_KEYDOWN) {
+            keys_.push_back({static_cast<unsigned>(msg.wParam), (msg.lParam & (1L << 30)) != 0});
         }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);

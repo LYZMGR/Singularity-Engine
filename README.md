@@ -9,4 +9,6 @@
 .\out\build\Release\sandbox.exe
 ```
 
-用 `.\tools\build.ps1 -Config Both -Graphics Both` 运行完整测试。
+默认展示陀螺仪。用 `--model 文件.glb` 加载静态模型，`--cube` 查看立方体，`--help` 查看操作。
+
+用 `.\tools\build.ps1 -Config Both -Graphics Both` 运行完整测试，追加 `-Package` 打包 Release 样例。

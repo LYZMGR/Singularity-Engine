@@ -1,5 +1,6 @@
 #include "cube.hpp"
 #include "options.hpp"
+#include "viewer.hpp"
 
 #include <singularity/frame_clock.hpp>
 
@@ -17,8 +18,24 @@ public:
     ~ComApartment() { CoUninitialize(); }
 };
 
-void renderLoop(const sandbox::Options& options, Log& log, Window& window, Renderer& renderer) {
-    sandbox::Cube cube(renderer.device());
+std::filesystem::path samplePath() {
+    std::wstring name(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size()));
+    if (!length || length >= name.size()) throw std::runtime_error("Cannot locate sandbox.exe");
+    name.resize(length);
+    return std::filesystem::path(name).parent_path() / "assets" / "orbit.glb";
+}
+
+void renderLoop(const sandbox::Options& options, Log& log, Window& window, Renderer& renderer,
+                std::optional<Model> model) {
+    std::optional<sandbox::Cube> cube;
+    std::optional<sandbox::Viewer> viewer;
+    if (model) {
+        viewer.emplace(renderer.device(), *model, options, log);
+        model.reset();
+    } else {
+        cube.emplace(renderer.device());
+    }
     log.write("HLSL compiled model=5_0");
     FrameClock clock(options.fixedStep);
     auto capture = options.captures.begin();
@@ -40,17 +57,21 @@ void renderLoop(const sandbox::Options& options, Log& log, Window& window, Rende
         if (paused) {
             log.write(std::format("resumed frames={}", clock.frame()));
         }
-        renderer.begin(size);
         const auto seconds = clock.advance();
-        cube.draw(renderer.context(), size, seconds);
+        if (viewer) {
+            viewer->draw(renderer, window, size, seconds);
+        } else {
+            renderer.begin(size);
+            cube->draw(renderer.context(), size, seconds);
+        }
+        const std::filesystem::path* output = nullptr;
         if (capture != options.captures.end() && capture->first == clock.frame()) {
             log.write(std::format("capture frame={} seconds={:.9f} path={}",
                                   clock.frame(), seconds, utf8(capture->second.native())));
-            renderer.present(&capture->second);
+            output = &capture->second;
             ++capture;
-        } else {
-            renderer.present();
         }
+        renderer.present(output, viewer ? viewer->post() : options.post);
         if (paused || size != previous) {
             log.write(std::format("presented frame={} pixels={}x{}", clock.frame(), size.width, size.height));
         }
@@ -68,13 +89,28 @@ void renderLoop(const sandbox::Options& options, Log& log, Window& window, Rende
 }
 
 void run(const sandbox::Options& options, Log& log) {
+    std::optional<Model> model;
+    if (!options.cube) {
+        model = sandbox::readModel(options.model, log);
+    }
     if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
         log.write(std::format("SetProcessDpiAwarenessContext Win32 error={}", GetLastError()));
     }
     ComApartment com;
-    Window window(L"SINGULARITY ENGINE  |  D3D11 Sandbox", {options.width, options.height});
-    Renderer renderer(window.handle(), options.warp ? Driver::warp : Driver::hardware, log);
-    renderLoop(options, log, window, renderer);
+    const auto* title = options.cube || options.frames ? L"SINGULARITY ENGINE  |  D3D11 Sandbox" :
+        L"SINGULARITY ENGINE  |  Space Pause   \u2190\u2192 Turn   W/S Tilt   \u2191\u2193 EV   B Bloom   T Tone   R Reset   F5 Reload";
+    Window window(title, {options.width, options.height});
+    Renderer renderer(window.handle(), options.warp ? Driver::warp : Driver::hardware, log, !options.cube);
+    try {
+        renderLoop(options, log, window, renderer, std::move(model));
+    } catch (...) {
+        try {
+            renderer.shutdown();
+        } catch (const std::exception& error) {
+            log.write(error.what());
+        }
+        throw;
+    }
     renderer.shutdown();
 }
 
@@ -96,6 +132,7 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     try {
         log.open(options.log);
+        if (!options.cube && options.model.empty()) options.model = samplePath();
         log.write(std::format("Singularity Engine build={} x64 fixed_dt={} frames={}",
                               SINGULARITY_CONFIG, options.fixedStep.value_or(0), options.frames.value_or(0)));
         run(options, log);

@@ -38,7 +38,8 @@ void testClock() {
 
 void testOptions() {
     const auto defaults = sandbox::parse({});
-    require(!defaults.warp && !defaults.frames && !defaults.fixedStep, "wrong default mode");
+    require(!defaults.warp && !defaults.frames && !defaults.fixedStep && !defaults.cube &&
+            defaults.model.empty() && defaults.post.toneMap && defaults.studio.metallic < 0, "wrong default mode");
     const std::wstring_view args[]{
         L"--capture", L"12", L"截图 2.png", L"--driver", L"warp", L"--frames", L"12",
         L"--size", L"720", L"480", L"--fixed-dt", L"0.05", L"--capture", L"1", L"a.PNG",
@@ -48,6 +49,13 @@ void testOptions() {
     require(options.width == 720 && options.height == 480, "wrong client size");
     require(options.captures.size() == 2 && options.captures.at(12) == L"截图 2.png" &&
                 options.log == L"记录.log", "wrong Unicode outputs");
+    const std::wstring_view studioArgs[]{
+        L"--model", L"模型 1.GLB", L"--light", L"8", L"--roughness", L"0.2", L"--metallic", L"0",
+        L"--exposure", L"-1.25", L"--bloom", L"0", L"--tonemap", L"off"};
+    const auto view = sandbox::parse(studioArgs);
+    require(view.model == L"模型 1.GLB" && view.studio.light == 8 && view.studio.roughness == 0.2f &&
+            view.studio.metallic == 0, "wrong PBR options");
+    require(view.post.exposure == -1.25f && view.post.bloom == 0 && !view.post.toneMap, "wrong post options");
 
     const auto reject = [](std::initializer_list<std::wstring_view> input) {
         try {
@@ -78,6 +86,17 @@ void testOptions() {
     reject({L"--capture", L"2", L"a.png", L"--frames", L"1"});
     reject({L"--capture", L"1", L"a.png", L"--capture", L"1", L"b.png"});
     reject({L"--capture", L"1", L"a.png", L"--capture", L"2", L".\\A.png"});
+    reject({L"--model"});
+    reject({L"--model", L"sandbox.log"});
+    reject({L"--model", L"mesh.glb", L"--cube"});
+    reject({L"--cube", L"--light", L"0"});
+    reject({L"--exposure", L"-6.01"});
+    reject({L"--exposure", L"nan"});
+    reject({L"--metallic", L"1.1"});
+    reject({L"--roughness", L"-1"});
+    reject({L"--light", L"9"});
+    reject({L"--tonemap", L"unknown"});
+    reject({L"--bloom", L"2.01"});
 }
 
 void testDiagnostics() {

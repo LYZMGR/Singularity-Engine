@@ -15,18 +15,18 @@ using std::invalid_argument;
 using std::wstring_view;
 
 template<class T>
-T positive(wstring_view value, wstring_view option) {
+T numberIn(wstring_view value, wstring_view option, T low, T high) {
     const auto text = utf8(value);
     T number{};
     const auto end = text.data() + text.size();
     const auto result = std::from_chars(text.data(), end, number);
-    if (result.ec != std::errc{} || result.ptr != end || number <= 0 || !std::isfinite(number)) {
+    if (result.ec != std::errc{} || result.ptr != end || number < low || number > high || !std::isfinite(number)) {
         throw invalid_argument("Invalid value for " + utf8(option) + " " + text);
     }
     return number;
 }
 
-std::filesystem::path output(wstring_view value, const wchar_t* extension) {
+std::filesystem::path typedPath(wstring_view value, const wchar_t* extension) {
     std::filesystem::path path(value);
     if (_wcsicmp(path.extension().c_str(), extension) != 0) {
         throw invalid_argument("Expected a " + utf8(extension) + " path, got " + utf8(value));
@@ -39,6 +39,7 @@ std::filesystem::path output(wstring_view value, const wchar_t* extension) {
 Options parse(std::span<const wstring_view> args) {
     Options options;
     std::set<wstring_view> seen;
+    bool studioOption = false;
     const auto pathLess = [](const std::wstring& a, const std::wstring& b) {
         return _wcsicmp(a.c_str(), b.c_str()) < 0;
     };
@@ -57,19 +58,17 @@ Options parse(std::span<const wstring_view> args) {
             args = args.subspan(1);
             return value;
         };
-        if (key == L"--frames") {
-            options.frames = positive<std::uint32_t>(take(), key);
+        const auto frameNumber = [&]() { return numberIn(take(), key, 1u, UINT32_MAX); };
+        if (key == L"--cube") {
+            options.cube = true;
+        } else if (key == L"--frames") {
+            options.frames = frameNumber();
         } else if (key == L"--fixed-dt") {
-            options.fixedStep = positive<double>(take(), key);
-            if (*options.fixedStep > 1.0) {
-                throw invalid_argument("--fixed-dt must not exceed 1 second");
-            }
+            options.fixedStep = numberIn(take(), key, 0.0, 1.0);
+            if (*options.fixedStep == 0) throw invalid_argument("--fixed-dt must be positive");
         } else if (key == L"--size") {
-            options.width = positive<unsigned>(take(), key);
-            options.height = positive<unsigned>(take(), key);
-            if (options.width < 64 || options.height < 64 || options.width > 16384 || options.height > 16384) {
-                throw invalid_argument("--size must be in [64, 16384] pixels per axis");
-            }
+            options.width = numberIn(take(), key, 64u, 16384u);
+            options.height = numberIn(take(), key, 64u, 16384u);
         } else if (key == L"--driver") {
             const auto value = take();
             if (value != L"hardware" && value != L"warp") {
@@ -77,10 +76,10 @@ Options parse(std::span<const wstring_view> args) {
             }
             options.warp = value == L"warp";
         } else if (key == L"--log") {
-            options.log = output(take(), L".log");
+            options.log = typedPath(take(), L".log");
         } else if (key == L"--capture") {
-            const auto frame = positive<std::uint32_t>(take(), key);
-            const auto path = output(take(), L".png");
+            const auto frame = frameNumber();
+            const auto path = typedPath(take(), L".png");
             std::error_code error;
             const auto absolute = std::filesystem::absolute(path, error);
             if (error || !paths.insert(absolute.lexically_normal().native()).second) {
@@ -90,9 +89,29 @@ Options parse(std::span<const wstring_view> args) {
                 throw invalid_argument("Duplicate capture frame");
             }
         } else {
-            throw invalid_argument("Unknown option " + utf8(key));
+            studioOption = true;
+            if (key == L"--model") {
+                options.model = typedPath(take(), L".glb");
+            } else if (key == L"--metallic") {
+                options.studio.metallic = numberIn(take(), key, 0.f, 1.f);
+            } else if (key == L"--roughness") {
+                options.studio.roughness = numberIn(take(), key, 0.f, 1.f);
+            } else if (key == L"--light") {
+                options.studio.light = numberIn(take(), key, 0.f, 8.f);
+            } else if (key == L"--exposure") {
+                options.post.exposure = numberIn(take(), key, -6.f, 6.f);
+            } else if (key == L"--bloom") {
+                options.post.bloom = numberIn(take(), key, 0.f, 2.f);
+            } else if (key == L"--tonemap") {
+                const auto mode = take();
+                if (mode != L"aces" && mode != L"off") throw invalid_argument("Expected --tonemap aces or off");
+                options.post.toneMap = mode == L"aces";
+            } else {
+                throw invalid_argument("Unknown option " + utf8(key));
+            }
         }
     }
+    if (options.cube && studioOption) throw invalid_argument("--cube cannot use model or PBR options");
     if (options.frames && !options.captures.empty() && options.captures.rbegin()->first > *options.frames) {
         throw invalid_argument("--capture frame exceeds --frames");
     }
