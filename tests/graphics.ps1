@@ -13,6 +13,13 @@ function Assert-Condition($Condition, [string]$Message) {
     if (!$Condition) { throw $Message }
 }
 
+function Test-Release([string]$File) {
+    $log = Get-Content -Raw -Encoding UTF8 -LiteralPath $File
+    if ($log.Contains('debug_layer=on')) {
+        Assert-Condition ($log.Contains('D3D11 validation clean live_resources=0')) "Unclean shutdown in $File"
+    }
+}
+
 function Test-Frames {
     $started = [DateTime]::UtcNow
     & $Exe --cube --driver $Driver --frames 81 --fixed-dt 0.05 --size 960 600 --log frames.log --capture 1 first.png --capture 81 last.png
@@ -23,9 +30,7 @@ function Test-Frames {
             'stop reason=limit frames=81', 'exit code=0')) {
         Assert-Condition ($log.Contains($expected)) "Missing '$expected' in frames.log"
     }
-    if ($log.Contains('debug_layer=on')) {
-        Assert-Condition ($log.Contains('D3D11 validation clean live_resources=0')) 'Missing debug layer results'
-    }
+    Test-Release 'frames.log'
 
     $first = [Drawing.Bitmap]::new((Resolve-Path first.png).Path)
     $last = [Drawing.Bitmap]::new((Resolve-Path last.png).Path)
@@ -111,6 +116,7 @@ function Test-Frames {
     & $Exe --driver $Driver --frames 1 --log failure.log --capture 1 failure.log/invalid.png
     Assert-Condition ($LASTEXITCODE -eq 1) 'Expected screenshot I/O failure'
     Assert-Condition ((Get-Content failure.log -Raw) -match 'error=Create PNG directory') 'Missing PNG error details'
+    Test-Release 'failure.log'
 }
 
 Add-Type @'
@@ -121,6 +127,7 @@ public static class SandboxWindow {
     struct Rect { public int left, top, right, bottom; }
     [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
     [DllImport("user32")] public static extern bool IsIconic(IntPtr window);
+    [DllImport("user32")] public static extern bool PostMessageW(IntPtr window, uint message, UIntPtr key, IntPtr data);
     [DllImport("user32")] public static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Rect bounds);
     [DllImport("user32")] static extern bool GetClientRect(IntPtr window, out Rect bounds);
@@ -147,10 +154,16 @@ function Wait-ForEvent($Process, [string]$Pattern) {
     throw "Timeout waiting for $Pattern"
 }
 
+function Send-ViewerKey($Handle, [uint32]$Code) {
+    Assert-Condition ([SandboxWindow]::PostMessageW($Handle, 0x100, [UIntPtr]::new($Code), [IntPtr]1)) "Key $Code failed"
+}
+
 function Test-Window {
     $previous = [SandboxWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
     Set-Content -LiteralPath lifecycle.log -Value '' -NoNewline
-    $start = [Diagnostics.ProcessStartInfo]::new($Exe, "--driver $Driver --log lifecycle.log --size 640 400")
+    $source = Join-Path (Split-Path $Exe) 'assets/orbit.glb'
+    Copy-Item -LiteralPath $source -Destination reload.glb
+    $start = [Diagnostics.ProcessStartInfo]::new($Exe, "--driver $Driver --log lifecycle.log --size 640 400 --model reload.glb")
     $start.WorkingDirectory = $OutputDir
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -160,8 +173,21 @@ function Test-Window {
         $process.Refresh()
         $hwnd = $process.MainWindowHandle
         Assert-Condition ($hwnd -ne [IntPtr]::Zero) 'Missing sandbox window'
+        Send-ViewerKey $hwnd 32 # Space
+        $null = Wait-ForEvent $process 'view key=32 spin=false'
+        foreach ($code in 39, 87, 38, 66, 84) { Send-ViewerKey $hwnd $code } # Right, W, Up, B, T
+        $null = Wait-ForEvent $process 'view key=84 spin=false .*pitch=0\.087 exposure=-0\.10 bloom=0 tonemap=off'
+        Send-ViewerKey $hwnd 82 # R
+        $null = Wait-ForEvent $process 'view key=82 spin=true yaw=0\.000 pitch=0\.000 exposure=-0\.35 bloom=0\.24 tonemap=aces'
+        Set-Content -LiteralPath reload.glb -Encoding ASCII -Value 'broken'
+        Send-ViewerKey $hwnd 116 # F5
+        $null = Wait-ForEvent $process 'reload failed, kept previous model: GLB reload.glb: invalid GLB file size'
         Assert-Condition ([SandboxWindow]::Resize($hwnd, 411, 593)) 'Portrait resize failed'
         $null = Wait-ForEvent $process 'presented frame=\d+ pixels=411x593'
+        Copy-Item -LiteralPath $source -Destination reload.glb
+        Send-ViewerKey $hwnd 116
+        $null = Wait-ForEvent $process 'reload succeeded'
+        Remove-Item -LiteralPath reload.glb
         Assert-Condition ([SandboxWindow]::ShowWindowAsync($hwnd, 7)) 'Minimize failed'
         $pause = Wait-ForEvent $process 'paused frames=(\d+)'
         Start-Sleep -Milliseconds 350
@@ -177,6 +203,7 @@ function Test-Window {
         Assert-Condition ($process.WaitForExit(10000)) 'Close timed out'
         Assert-Condition ($process.ExitCode -eq 0) "Unexpected exit $($process.ExitCode)"
         Assert-Condition ((Get-Content lifecycle.log -Raw) -match 'stop reason=close frames=') 'Missing close event'
+        Test-Release 'lifecycle.log'
     } finally {
         if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
         $process.Dispose()

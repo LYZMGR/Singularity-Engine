@@ -1,5 +1,6 @@
 #include "cube.hpp"
 #include "options.hpp"
+#include "viewer.hpp"
 
 #include <singularity/frame_clock.hpp>
 
@@ -28,13 +29,10 @@ std::filesystem::path samplePath() {
 void renderLoop(const sandbox::Options& options, Log& log, Window& window, Renderer& renderer,
                 std::optional<Model> model) {
     std::optional<sandbox::Cube> cube;
-    std::optional<PbrStudio> studio;
+    std::optional<sandbox::Viewer> viewer;
     if (model) {
-        studio.emplace(renderer.device(), *model);
+        viewer.emplace(renderer.device(), *model, options, log);
         model.reset();
-        log.write(std::format("PBR light={} metallic={} roughness={} exposure={} bloom={} tonemap={}",
-                              options.studio.light, options.studio.metallic, options.studio.roughness,
-                              options.post.exposure, options.post.bloom, options.post.toneMap ? "aces" : "off"));
     } else {
         cube.emplace(renderer.device());
     }
@@ -60,22 +58,20 @@ void renderLoop(const sandbox::Options& options, Log& log, Window& window, Rende
             log.write(std::format("resumed frames={}", clock.frame()));
         }
         const auto seconds = clock.advance();
-        if (studio) {
-            auto pose = options.studio;
-            pose.yaw = static_cast<float>(std::fmod(seconds * 0.31, DirectX::XM_2PI));
-            studio->render(renderer, size, pose);
+        if (viewer) {
+            viewer->draw(renderer, window, size, seconds);
         } else {
             renderer.begin(size);
             cube->draw(renderer.context(), size, seconds);
         }
+        const std::filesystem::path* output = nullptr;
         if (capture != options.captures.end() && capture->first == clock.frame()) {
             log.write(std::format("capture frame={} seconds={:.9f} path={}",
                                   clock.frame(), seconds, utf8(capture->second.native())));
-            renderer.present(&capture->second, options.post);
+            output = &capture->second;
             ++capture;
-        } else {
-            renderer.present(nullptr, options.post);
         }
+        renderer.present(output, viewer ? viewer->post() : options.post);
         if (paused || size != previous) {
             log.write(std::format("presented frame={} pixels={}x{}", clock.frame(), size.width, size.height));
         }
@@ -95,17 +91,15 @@ void renderLoop(const sandbox::Options& options, Log& log, Window& window, Rende
 void run(const sandbox::Options& options, Log& log) {
     std::optional<Model> model;
     if (!options.cube) {
-        const auto path = options.model.empty() ? samplePath() : options.model;
-        log.write("loading model=" + utf8(path.native()));
-        model = loadGlb(path);
-        log.write(std::format("GLB vertices={} triangles={} parts={} images={}",
-                              model->vertices.size(), model->indices.size()/3, model->parts.size(), model->images.size()));
+        model = sandbox::readModel(options.model, log);
     }
     if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
         log.write(std::format("SetProcessDpiAwarenessContext Win32 error={}", GetLastError()));
     }
     ComApartment com;
-    Window window(L"SINGULARITY ENGINE  |  D3D11 Sandbox", {options.width, options.height});
+    const auto* title = options.cube || options.frames ? L"SINGULARITY ENGINE  |  D3D11 Sandbox" :
+        L"SINGULARITY ENGINE  |  Space Pause   \u2190\u2192 Turn   W/S Tilt   \u2191\u2193 EV   B Bloom   T Tone   R Reset   F5 Reload";
+    Window window(title, {options.width, options.height});
     Renderer renderer(window.handle(), options.warp ? Driver::warp : Driver::hardware, log, !options.cube);
     try {
         renderLoop(options, log, window, renderer, std::move(model));
@@ -138,6 +132,7 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     try {
         log.open(options.log);
+        if (!options.cube && options.model.empty()) options.model = samplePath();
         log.write(std::format("Singularity Engine build={} x64 fixed_dt={} frames={}",
                               SINGULARITY_CONFIG, options.fixedStep.value_or(0), options.frames.value_or(0)));
         run(options, log);

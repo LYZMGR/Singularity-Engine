@@ -31,7 +31,9 @@ constexpr auto usage =
     "        [--cube | --model FILE.glb] [--light 0..8] [--metallic 0..1] [--roughness 0..1]\n"
     "        [--exposure -6..6] [--bloom 0..2] [--tonemap aces|off]\n"
     "Default: assets/orbit.glb next to sandbox.exe. --cube runs the original non-HDR sample.\n"
-    "Frames start at 1. The first frame is at time zero. Fixed step range: (0, 1].";
+    "Frames start at 1. The first frame is at time zero. Fixed step range: (0, 1].\n"
+    "Interactive model controls (without --frames): Space pause/resume, Left/Right turn,\n"
+    "W/S tilt, Up/Down exposure, B bloom, T tone mapping, R reset, F5 reload model.";
 
 Options parse(std::span<const std::wstring_view> args);
 

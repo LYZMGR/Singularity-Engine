@@ -46,7 +46,7 @@ endfunction()
 embed_shader(singularity engine/shaders/post.hlsl)
 embed_shader(singularity engine/shaders/pbr.hlsl)
 
-add_executable(sandbox apps/sandbox/main.cpp apps/sandbox/cube.cpp)
+add_executable(sandbox apps/sandbox/main.cpp apps/sandbox/cube.cpp apps/sandbox/viewer.cpp)
 embed_shader(sandbox apps/sandbox/cube.hlsl)
 target_compile_definitions(sandbox PRIVATE SINGULARITY_CONFIG="$<CONFIG>")
 target_link_libraries(sandbox PRIVATE sandbox_options)
