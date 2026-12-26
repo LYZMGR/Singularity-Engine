@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.png binary
+# Preserve the upstream header byte-for-byte.
+third_party/cgltf/cgltf.h linguist-vendored whitespace=-blank-at-eol

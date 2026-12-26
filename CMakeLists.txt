@@ -11,14 +11,20 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_compile_options(/W4 /permissive- /utf-8 /EHsc)
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 
+add_library(cgltf OBJECT third_party/cgltf/implementation.cpp)
+target_include_directories(cgltf SYSTEM PUBLIC third_party/cgltf)
+target_compile_definitions(cgltf PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_compile_options(cgltf PRIVATE /wd4244 /wd4267)
+
 add_library(singularity STATIC
     engine/src/capture.cpp
     engine/src/diagnostics.cpp
+    engine/src/model.cpp
     engine/src/renderer.cpp
     engine/src/window.cpp
 )
 target_include_directories(singularity PUBLIC engine/include)
-target_link_libraries(singularity PRIVATE d3d11 dxgi windowscodecs ole32 user32)
+target_link_libraries(singularity PRIVATE cgltf d3d11 dxgi windowscodecs ole32 user32)
 
 add_library(sandbox_options STATIC apps/sandbox/options.cpp)
 target_include_directories(sandbox_options PUBLIC apps/sandbox)
@@ -43,7 +49,10 @@ if(BUILD_TESTING)
     set(evidence "${CMAKE_CURRENT_BINARY_DIR}/evidence/$<CONFIG>")
     add_test(NAME cli COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:sandbox>"
         "-DOUTPUT=${evidence}/cli" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
-    set_tests_properties(core cli PROPERTIES LABELS core TIMEOUT 15)
+    add_executable(model_tests tests/model.cpp)
+    target_link_libraries(model_tests PRIVATE singularity)
+    add_test(NAME model COMMAND model_tests "${evidence}/model")
+    set_tests_properties(core cli model PROPERTIES LABELS core TIMEOUT 15)
 
     foreach(driver IN ITEMS hardware warp)
         add_test(NAME graphics_${driver} COMMAND powershell.exe -NoProfile -NonInteractive
