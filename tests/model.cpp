@@ -99,8 +99,11 @@ void verify(const fs::path& folder) {
 
 int wmain(int argc, wchar_t** argv) {
     try {
-        require(argc == 2, "expected fixture directory");
+        require(argc == 3, "expected fixture directory and sample");
         verify(argv[1]);
+        const auto orbit = loadGlb(argv[2]);
+        require(orbit.parts.size() == 9 && orbit.radius > 2 && orbit.radius < 2.2f, "wrong sample bounds");
+        require(orbit.parts[7].material.emission.z > 5, "lost emissive strength");
         std::cout << "Static GLB, material, lifetime and invalid input checks passed\n";
         return 0;
     } catch (const std::exception& e) {

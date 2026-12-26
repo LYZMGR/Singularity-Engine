@@ -41,6 +41,12 @@ target_include_directories(sandbox PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generate
 target_compile_definitions(sandbox PRIVATE SINGULARITY_CONFIG="$<CONFIG>")
 target_link_libraries(sandbox PRIVATE sandbox_options d3dcompiler)
 
+add_executable(make_orbit tools/make_orbit.cpp)
+set(orbit "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/assets/orbit.glb")
+add_custom_command(OUTPUT "${orbit}" COMMAND make_orbit "${orbit}" DEPENDS make_orbit VERBATIM)
+add_custom_target(sandbox_assets DEPENDS "${orbit}")
+add_dependencies(sandbox sandbox_assets)
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(core_tests tests/core.cpp)
@@ -51,7 +57,8 @@ if(BUILD_TESTING)
         "-DOUTPUT=${evidence}/cli" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
     add_executable(model_tests tests/model.cpp)
     target_link_libraries(model_tests PRIVATE singularity)
-    add_test(NAME model COMMAND model_tests "${evidence}/model")
+    add_dependencies(model_tests sandbox_assets)
+    add_test(NAME model COMMAND model_tests "${evidence}/model" "${orbit}")
     set_tests_properties(core cli model PROPERTIES LABELS core TIMEOUT 15)
 
     foreach(driver IN ITEMS hardware warp)
